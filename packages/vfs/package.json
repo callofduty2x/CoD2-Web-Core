@@ -1,0 +1,31 @@
+{
+    "name": "@cod2-web/vfs",
+    "version": "0.1.0",
+    "description": "File system over Call of Duty 2 IWD archives: local folders, HTTP Range, extracted files, Node and custom sources.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        },
+        "./node": {
+            "types": "./dist/node.d.ts",
+            "source": "./src/node.ts",
+            "import": "./dist/node.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    },
+    "dependencies": {},
+    "devDependencies": {
+        "@types/node": "^22.0.0"
+    }
+}

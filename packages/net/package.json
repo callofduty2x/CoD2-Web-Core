@@ -1,0 +1,22 @@
+{
+    "name": "@cod2-web/net",
+    "version": "0.1.0",
+    "description": "Call of Duty 2 network messages: bit streams, Huffman, netfield tables, delta entity / player / client states, gamestates, snapshots, server commands and .dm_1 demo files.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    }
+}

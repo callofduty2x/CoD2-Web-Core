@@ -1,0 +1,26 @@
+{
+    "name": "@cod2-web/game",
+    "version": "0.1.0",
+    "description": "Call of Duty 2 game logic for the web: dvars, collision, player movement.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    },
+    "dependencies": {
+        "@cod2-web/formats": "workspace:*",
+        "@cod2-web/net": "workspace:*"
+    }
+}

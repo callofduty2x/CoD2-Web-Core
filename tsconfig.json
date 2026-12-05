@@ -1,0 +1,17 @@
+{
+    // The packages, built in their order (`tsc -b`: pnpm build, the first step of pnpm typecheck)
+    "files": [],
+    "references": [
+        { "path": "packages/cgame" },
+        { "path": "packages/engine" },
+        { "path": "packages/formats" },
+        { "path": "packages/game" },
+        { "path": "packages/net" },
+        { "path": "packages/renderer" },
+        { "path": "packages/script" },
+        { "path": "packages/server" },
+        { "path": "packages/sound" },
+        { "path": "packages/ui" },
+        { "path": "packages/vfs" }
+    ]
+}

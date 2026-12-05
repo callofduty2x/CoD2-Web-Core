@@ -1,0 +1,10 @@
+{
+    // What is only type checked, never built: the apps, the examples and the tools (the packages' own tsconfigs build)
+    "extends": "./tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "composite": false,
+        "declaration": false,
+        "declarationMap": false
+    }
+}
