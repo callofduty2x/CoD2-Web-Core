@@ -1,0 +1,23 @@
+{
+    "name": "@cod2-web/formats",
+    "version": "0.1.0",
+    "description": "Parsers of Call of Duty 2 formats: IWI, d3dbsp, XModel, XAnim, materials, fonts, menus, localized strings.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    },
+    "dependencies": {}
+}

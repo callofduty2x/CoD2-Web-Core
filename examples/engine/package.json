@@ -1,0 +1,21 @@
+{
+    "name": "@cod2-web/example-engine",
+    "private": true,
+    "version": "0.1.0",
+    "description": "The engine with no UI: a map, the listen server or a demo in a page, driven from code.",
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "test:e2e": "playwright test"
+    },
+    "dependencies": {
+        "@cod2-web/engine": "workspace:*",
+        "three": "^0.170.0"
+    },
+    "devDependencies": {
+        "@playwright/test": "^1.48.0",
+        "@types/node": "^22.0.0",
+        "@types/three": "^0.170.0",
+        "vite": "^6.0.0"
+    }
+}

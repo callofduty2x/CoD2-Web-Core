@@ -1,0 +1,22 @@
+{
+    "name": "@cod2-web/script",
+    "version": "0.1.0",
+    "description": "Call of Duty 2 GSC scripts for the web: parser, compiler and the script VM (threads, wait, notify, endon).",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    }
+}

@@ -1,0 +1,18 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+test-results/
+playwright-report/
+.env
+.env.local
+
+# Never commit game files (Activision assets) or demos recorded from them
+*.iwd
+*.iwi
+*.d3dbsp
+*.dm_1
+*.ff
+*.wav
+*.mp3
+/game/

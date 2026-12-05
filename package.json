@@ -1,0 +1,49 @@
+{
+    "name": "cod2-web-core",
+    "private": true,
+    "description": "Call of Duty 2 for the web: the game files, formats, network, game logic, client game, listen server, renderer, menus and the engine that plays them in a canvas.",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/callofduty2x/CoD2-Web-Core.git"
+    },
+    "type": "module",
+    "packageManager": "pnpm@10.26.1",
+    "engines": {
+        "node": ">=20"
+    },
+    "scripts": {
+        "build": "tsc -b",
+        "typecheck": "tsc -b && tsc --noEmit -p examples/engine && tsc --noEmit -p tools && tsc --noEmit -p packages/tsconfig.test.json",
+        "lint": "eslint .",
+        "tool": "tsx --conditions=source",
+        "dev": "pnpm --filter @cod2-web/example-engine dev",
+        "test": "node --conditions=source --import tsx --test \"packages/*/test/**/*.test.ts\"",
+        "test:coverage": "node --conditions=source --import tsx --test --experimental-test-coverage --test-coverage-include=\"packages/*/src/**\" \"packages/*/test/**/*.test.ts\"",
+        "test:e2e:core": "pnpm --filter @cod2-web/example-engine test:e2e"
+    },
+    "devDependencies": {
+        "@cod2-web/cgame": "workspace:*",
+        "@cod2-web/engine": "workspace:*",
+        "@cod2-web/formats": "workspace:*",
+        "@cod2-web/game": "workspace:*",
+        "@cod2-web/net": "workspace:*",
+        "@cod2-web/renderer": "workspace:*",
+        "@cod2-web/script": "workspace:*",
+        "@cod2-web/server": "workspace:*",
+        "@cod2-web/sound": "workspace:*",
+        "@cod2-web/ui": "workspace:*",
+        "@cod2-web/vfs": "workspace:*",
+        "@eslint/js": "^9.39.0",
+        "eslint": "^9.39.0",
+        "typescript": "~5.6.3",
+        "typescript-eslint": "^8.59.0",
+        "tsx": "^4.19.0",
+        "@types/node": "^22.0.0"
+    },
+    "pnpm": {
+        "onlyBuiltDependencies": [
+            "esbuild"
+        ]
+    }
+}

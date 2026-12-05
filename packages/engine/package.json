@@ -1,0 +1,50 @@
+{
+    "name": "@cod2-web/engine",
+    "version": "0.1.0",
+    "description": "Call of Duty 2 game client for the web: renders a map, runs a listen server in a worker or plays a demo in a canvas, with every system reachable and hookable from code.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        },
+        "./internal": {
+            "types": "./dist/internal.d.ts",
+            "source": "./src/internal.ts",
+            "import": "./dist/internal.js"
+        },
+        "./sim-state": {
+            "types": "./dist/demo/sim-state.d.ts",
+            "source": "./src/demo/sim-state.ts",
+            "import": "./dist/demo/sim-state.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    },
+    "dependencies": {
+        "@cod2-web/cgame": "workspace:*",
+        "@cod2-web/formats": "workspace:*",
+        "@cod2-web/game": "workspace:*",
+        "@cod2-web/net": "workspace:*",
+        "@cod2-web/renderer": "workspace:*",
+        "@cod2-web/server": "workspace:*",
+        "@cod2-web/sound": "workspace:*",
+        "@cod2-web/ui": "workspace:*",
+        "@cod2-web/vfs": "workspace:*"
+    },
+    "peerDependencies": {
+        "three": "^0.170.0"
+    },
+    "devDependencies": {
+        "three": "^0.170.0",
+        "@types/three": "^0.170.0"
+    }
+}

@@ -1,0 +1,23 @@
+{
+    "name": "@cod2-web/sound",
+    "version": "0.1.0",
+    "description": "Call of Duty 2 sound: sound alias files, volume falloff curves, WAV decoding and a WebAudio sound system with the engine's 3D attenuation, voice limits and master / slave ducking.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    },
+    "dependencies": {}
+}

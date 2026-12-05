@@ -1,0 +1,45 @@
+{
+    "name": "@cod2-web/server",
+    "version": "0.1.0",
+    "description": "Call of Duty 2 server for the web: the game module (entities, clients, scripts and their builtins) of a listen server.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        },
+        "./host": {
+            "types": "./dist/host/listen-host.d.ts",
+            "source": "./src/host/listen-host.ts",
+            "import": "./dist/host/listen-host.js"
+        },
+        "./worker": {
+            "types": "./dist/host/worker.d.ts",
+            "source": "./src/host/worker.ts",
+            "import": "./dist/host/worker.js"
+        },
+        "./game-api": {
+            "types": "./dist/game-api.d.ts",
+            "source": "./src/game-api.ts",
+            "import": "./dist/game-api.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    },
+    "dependencies": {
+        "@cod2-web/cgame": "workspace:*",
+        "@cod2-web/formats": "workspace:*",
+        "@cod2-web/game": "workspace:*",
+        "@cod2-web/net": "workspace:*",
+        "@cod2-web/script": "workspace:*",
+        "@cod2-web/vfs": "workspace:*"
+    }
+}

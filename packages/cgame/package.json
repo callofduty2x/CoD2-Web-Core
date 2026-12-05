@@ -1,0 +1,27 @@
+{
+    "name": "@cod2-web/cgame",
+    "version": "0.1.0",
+    "description": "Call of Duty 2 client game: snapshots to the interpolated entities, the player view, events, configstrings and client info, for demos and the listen server.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    },
+    "dependencies": {
+        "@cod2-web/formats": "workspace:*",
+        "@cod2-web/game": "workspace:*",
+        "@cod2-web/net": "workspace:*"
+    }
+}

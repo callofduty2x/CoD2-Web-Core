@@ -1,0 +1,22 @@
+{
+    "extends": "../../tsconfig.base.json",
+    "compilerOptions": {
+        "rootDir": "src",
+        "outDir": "dist",
+        "types": []
+    },
+    "include": [
+        "src"
+    ],
+    "references": [
+        { "path": "../cgame" },
+        { "path": "../formats" },
+        { "path": "../game" },
+        { "path": "../net" },
+        { "path": "../renderer" },
+        { "path": "../server" },
+        { "path": "../sound" },
+        { "path": "../ui" },
+        { "path": "../vfs" }
+    ]
+}

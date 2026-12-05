@@ -1,0 +1,33 @@
+{
+    "name": "@cod2-web/renderer",
+    "version": "0.1.0",
+    "description": "three.js renderer of Call of Duty 2 maps, models, animations and the first person view.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "source": "./src/index.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "files": [
+        "dist",
+        "src"
+    ],
+    "scripts": {
+        "build": "tsc -b"
+    },
+    "dependencies": {
+        "@cod2-web/formats": "workspace:*",
+        "@cod2-web/vfs": "workspace:*"
+    },
+    "peerDependencies": {
+        "three": "^0.170.0"
+    },
+    "devDependencies": {
+        "three": "^0.170.0",
+        "@types/three": "^0.170.0"
+    }
+}

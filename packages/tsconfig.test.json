@@ -1,0 +1,9 @@
+{
+    // The packages' unit tests (packages/<name>/test/*.test.ts, node:test; pnpm test): only type checked, they import
+    // the packages by name
+    "extends": "../tsconfig.app.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
+    "include": ["*/test/**/*.ts"]
+}
