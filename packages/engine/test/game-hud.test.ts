@@ -243,7 +243,7 @@ test('CG_FireWeapon\'s compass ping: a player entity\'s shot for the length of i
     const g = game();
     const ev = (number: number, eType: number): EntityEvent => ({
         number, parm: 0, entity: { eType, clientNum: 4 } as unknown as EntityState, fromPlayerState: false, origin: [1, 2, 3], time: 0, seq: 0,
-        entityNum: 4, own: false, viewed: false, weapon: 1, def: null, fireSoundLength: 700,
+        entityNum: 4, own: false, viewed: false, weapon: 1, def: null, fireSoundLength: 700, start: null,
     });
     h.events([ev(EV.fire_weapon, ET_PLAYER), ev(EV.fire_weapon_mg42, ET_PLAYER), ev(EV.reload, ET_PLAYER), ev(EV.fire_weapon, 0)], g);
     assert.deepEqual(pings.mock.calls.map((c) => c.arguments.slice(1)), [[4, [1, 2, 3], 700, 1000], [4, [1, 2, 3], 700, 1000]]);

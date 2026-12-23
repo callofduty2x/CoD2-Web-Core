@@ -68,6 +68,12 @@ export interface DemoInterpolation {
      * none (the game's interpolation of his entity is used).
      */
     pose?(client: number, time: number, origin: Vec3, angles: Vec3): boolean;
+    /**
+     * When a weapon event of a player's body (`EV_FIRE_WEAPON`, `_WEAPONB`, `_WEAPON_LASTSHOT`, `EV_EJECT_BRASS` of the
+     * snapshot at `snapshotTime`) starts: its flash, shell and fire sound go with its animation where an app draws the
+     * body firing at a time of its own (`ClientEntity.anims`); null: the game's (`EntityEvent.start`).
+     */
+    eventTime?(client: number, snapshotTime: number): number | null;
 }
 
 /**

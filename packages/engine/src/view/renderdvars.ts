@@ -442,6 +442,8 @@ export interface RendererTargets {
      * season and a time of day); null or none: the dvar's.
      */
     sunDirection?: readonly [number, number] | null;
+    /** Not the game's: the near clip in place of r_znear's (`FrameLook.near`); null or none: the dvar's. */
+    near?: number | null;
 }
 
 const frustum = new THREE.Frustum();
@@ -496,8 +498,9 @@ export function applyRendererDvars(r: RendererDvars, t: RendererTargets): void {
     // r_zfar 0: no far plane in the game; far enough for every map here
     const far = r.zfar.number > 0 ? r.zfar.number : 30000;
     const lens = t.camera instanceof THREE.PerspectiveCamera ? t.camera : null;
-    if (lens && (lens.near !== r.znear.number || lens.far !== far)) {
-        lens.near = r.znear.number;
+    const near = t.near ?? r.znear.number;
+    if (lens && (lens.near !== near || lens.far !== far)) {
+        lens.near = near;
         lens.far = far;
         lens.updateProjectionMatrix();
     }

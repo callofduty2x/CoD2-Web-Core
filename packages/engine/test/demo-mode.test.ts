@@ -107,7 +107,7 @@ function fakeEngine(demo: DemoMode) {
             weaponDefs: () => Promise.resolve(),
             turretSkeletonsReady: () => true,
         },
-        weaponModel: { disposals: 0, viewmodelsLoaded: () => true },
+        weaponModel: { generation: 1, keepsWorld: null, useWorld: () => undefined, viewmodelsLoaded: () => true },
         dvars: { flagged: [] as string[], addFlags(names: readonly string[]) { v.dvars.flagged.push(...names); }, onChange() { /* none */ } },
     };
     return v;

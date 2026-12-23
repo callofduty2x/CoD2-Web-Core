@@ -129,6 +129,19 @@ describe('ground and walking', () => {
         assert.ok(strafe.ps.velocity[1] < 0);
     });
 
+    test('a hit (the damage timer): no slowdown at player_dmgtimer_minScale 0 (the game\'s); a minScale slows by up to it', () => {
+        const hit = (minScale: string): number => {
+            const s = sim();
+            s.dvars.set('player_dmgtimer_minScale', minScale, { force: true });
+            s.run({ forwardmove: 127 }, 1000);
+            s.ps.damageTimer = 750;
+            s.run({ forwardmove: 127 }, 120);
+            return speed2d(s.ps);
+        };
+        assert.equal(hit('0'), 190);
+        assert.ok(hit('0.5') < 180, String(hit('0.5')));
+    });
+
     test('friction: stopspeed * friction a second below 100, the speed fraction above (PM_Friction)', () => {
         const s = sim();
         s.run({}, 8);

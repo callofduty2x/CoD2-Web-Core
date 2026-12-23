@@ -381,6 +381,11 @@ export class Engine {
      * chooser): a game folder opened then loads no map. Asked when the folder is opened.
      */
     noStartMap: () => boolean = () => false;
+    /**
+     * Not the game's: the start's map when the address has none (`?map=`; a name like `mp_toujane`), e.g. where the app's
+     * own work was left; null: mp_toujane, else the folder's first. Asked when the folder is opened.
+     */
+    startMap: () => string | null = () => null;
     /** Dvars of the profile config (`players/<active profile>/config_mp.cfg`, executed when the game starts). */
     configDvars: Record<string, string> = {};
     assets: AssetManager | null = null;

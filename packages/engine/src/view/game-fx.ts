@@ -410,8 +410,9 @@ export class GameEffects {
             const { entity: es, entityNum: number, viewed, weapon } = e;
             const seed = hash32(e.time, number, e.seq, e.number);
             // The time of the snapshot it came in (it is played when that snapshot becomes the next one: a little
-            // before it, at a frame's time that depends on the frames)
-            const time = e.time;
+            // before it, at a frame's time that depends on the frames); not the game's: a body's shot with its firing
+            // animation (`EntityEvent.start`)
+            const time = e.start ?? e.time;
             switch (e.number) {
                 case EV.fire_weapon:
                 case EV.fire_weaponb:

@@ -728,7 +728,7 @@ export class FrameLoop {
             v.sounds.frame(now, !v.demo || v.demo.standing && !v.demo.stopped);
         }
         applyRendererDvars(rendererDvars, {
-            uniforms, camera, world: v.world, viewmodel: v.drawnWeaponModel.object, setGamma: v.setGamma, sunDirection: this.look?.sunDirection,
+            uniforms, camera, world: v.world, viewmodel: v.drawnWeaponModel.object, setGamma: v.setGamma, sunDirection: this.look?.sunDirection, near: this.look?.near,
         });
         renderer.info.reset();
         const game = v.game;
@@ -988,8 +988,8 @@ export class FrameLoop {
         const followFlags = view?.pose ? view.context?.followFlags : undefined;
         const follower = followFlags !== undefined;
         if (view?.pose && !follower) {
-            if (this.draw2DDvar.bool && v.extensions.all.length) {
-                v.extensions.each('hud2D', this.overlayContext(now, menus.painter, camera, view));
+            if (this.draw2DDvar.bool) {
+                this.extensions2D(null, now, menus.painter, camera, view);
             }
             quads.end();
             renderer.resetState();
@@ -1011,7 +1011,14 @@ export class FrameLoop {
         // The HUD is not drawn under an open menu (but the quick messages), only the scope overlay, the player's HUD
         // elements over the HUD menus and the scoreboard are. Not the game's: a follower's view has no menus
         const hudShown = follower || !menus.hidesHud;
-        if (this.draw2DDvar.bool) {
+        // Not the game's: an extension draws none of the game's 2D (`HudPolicy.game2D`: e.g. a map from above), only its
+        // own under the HUD (the messages keep their time)
+        if (this.draw2DDvar.bool && !hud.game2D) {
+            this.extensions2D(hud.hud2DOnly, now, menus.painter, camera, view);
+            if (v.demo || v.live.online) {
+                v.messages?.setTime(time);
+            }
+        } else if (this.draw2DDvar.bool) {
             // CG_CalcCrosshairPosition: where the gun points
             const crosshairPosition = (): [number, number] =>
                 v.viewMotion.view.crosshairPosition(Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect) * 360 / Math.PI, camera.fov);
@@ -1038,14 +1045,8 @@ export class FrameLoop {
             // Not the game's: the extensions' 2D under the HUD (the CoD2x head info, drawn by its CG_DrawCrosshairNames hook
             // before the names, so not under their conditions); only one extension's when it replaces the others' there
             // (`HudPolicy.hud2DOnly`: e.g. over a picture of its own camera, which the others' 2D does not fit)
-            if (hud.hud2DOnly !== null) {
-                for (const ext of v.extensions.all) {
-                    if (ext.id === hud.hud2DOnly) {
-                        ext.hud2D?.(this.overlayContext(now, menus.painter, camera, view));
-                    }
-                }
-            } else if (hudShown && v.extensions.all.length) {
-                v.extensions.each('hud2D', this.overlayContext(now, menus.painter, camera, view));
+            if (hud.hud2DOnly !== null || hudShown) {
+                this.extensions2D(hud.hud2DOnly, now, menus.painter, camera, view);
             }
             // CG_DrawCrosshairNames (cg_drawCrosshairNames, read in drawing as the game reads it)
             if (hudShown && game && ps.pmType <= PmType.Intermission && recordedHud) {
@@ -1112,8 +1113,9 @@ export class FrameLoop {
                 drawDamageFeedback(v, menus.painter, time, crosshairPosition);
                 drawGrenadeIndicators(v, menus.painter, time, crosshairPosition);
             }
-            // The center print and the message windows over the HUD (the end of CG_Draw2D); no center print without the HUD
-            if (hudShown && serverHud) {
+            // The center print and the message windows over the HUD (the end of CG_Draw2D); no center print without the HUD.
+            // Not the game's: an extension hides the center print (`HudPolicy.centerPrint`: no game dvar)
+            if (hudShown && serverHud && hud.centerPrint) {
                 messages?.centerPrint.draw(menus.painter, time);
             }
             // Not the game's: an extension keeps only the viewed player's kills and deaths (`HudPolicy.ownKillFeed`)
@@ -1162,6 +1164,20 @@ export class FrameLoop {
     }
 
     /** Not the game's: what the extensions' 2D hooks get (the same object each frame). */
+    /** Not the game's: the extensions' 2D (`ViewExtension.hud2D`), only `only`'s when given. */
+    private extensions2D(only: string | null, now: number, painter: Overlay2DContext['painter'], camera: THREE.PerspectiveCamera, view: ViewSpec | null): void {
+        const all = this.v.extensions.all;
+        if (!all.length) {
+            return;
+        }
+        const ctx = this.overlayContext(now, painter, camera, view);
+        for (const ext of all) {
+            if (only === null || ext.id === only) {
+                ext.hud2D?.(ctx);
+            }
+        }
+    }
+
     private overlayContext(now: number, painter: Overlay2DContext['painter'], camera: THREE.PerspectiveCamera, view: ViewSpec | null): Overlay2DContext {
         const overlay = this.overlay ??= { now, quads: this.v.quads, painter, camera, view };
         overlay.now = now;

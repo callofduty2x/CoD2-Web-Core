@@ -229,7 +229,9 @@ export async function openGame(v: Engine, folder: FolderSource, descriptor: Sour
         v.nothingToLoad();
         return true;
     }
-    const wanted = v.params.get('map');
+    // Not the game's: the address' map, else the app's (`Engine.startMap`) when the folder has it
+    const own = v.startMap();
+    const wanted = v.params.get('map') || (own && maps.some((m) => m.toLowerCase() === mapPath(own).toLowerCase()) ? own : null);
     const initial = wanted ? mapPath(wanted) : maps.find((m) => m.endsWith('mp_toujane.d3dbsp')) ?? maps[0];
     if (initial) {
         const map = maps.find((m) => m.toLowerCase() === initial.toLowerCase()) ?? '';

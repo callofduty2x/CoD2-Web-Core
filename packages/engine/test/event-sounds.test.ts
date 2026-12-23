@@ -59,7 +59,7 @@ function game(fields: Partial<ClientGame> = {}): ClientGame {
 function event(number: number, fields: Partial<EntityEvent> = {}): EntityEvent {
     return {
         number, parm: 0, entity: null, fromPlayerState: false, origin: [10, 20, 30], time: 0, seq: 0, entityNum: 3, own: false, viewed: false,
-        weapon: 0, def: null, fireSoundLength: 0, ...fields,
+        weapon: 0, def: null, fireSoundLength: 0, start: null, ...fields,
     };
 }
 
@@ -111,6 +111,27 @@ test('CG_FireWeapon: the fire sound, the player\'s own variant, the last shot\'s
     ]);
     // The weapon's aliases are preloaded once
     assert.ok(log.preloaded.includes('weap_thompson_fire'));
+});
+
+test('not the game\'s: a body\'s shot with a start of its own sounds once the time reaches it (not before); a reset drops it', () => {
+    const { s, log } = fakeSound(SOUNDS);
+    const g = game({ time: 1000 } as Partial<ClientGame>);
+    s.events([event(EV.fire_weapon, { def: thompson, start: 1030 }), event(EV.fire_weapon_lastshot, { def: thompson, start: 990 })], g, null, null, 0);
+    assert.deepEqual(log.played.map((p) => p[0]), ['weap_thompson_last'], 'a start of the past: at once');
+    (g as { time: number }).time = 1020;
+    s.events([], g, null, null, 0);
+    assert.equal(log.played.length, 1, 'not yet');
+    (g as { time: number }).time = 1035;
+    s.events([], g, null, null, 0);
+    assert.deepEqual(log.played.map((p) => p[0]), ['weap_thompson_last', 'weap_thompson_fire'], 'its time came');
+    // Another client game's, or one waiting at a seek, never sounds
+    s.events([event(EV.fire_weapon, { def: thompson, start: 1100 })], g, null, null, 0);
+    s.events([], game({ time: 2000 } as Partial<ClientGame>), null, null, 0);
+    s.events([event(EV.fire_weapon, { def: thompson, start: 1100 })], g, null, null, 0);
+    s.reset();
+    (g as { time: number }).time = 1200;
+    s.events([], g, null, null, 0);
+    assert.equal(log.played.length, 2);
 });
 
 test('the compass ping\'s length: the nominal length of the fire sound played, 0 for other events', () => {

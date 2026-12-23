@@ -22,3 +22,4 @@ export { placeSpawnpoint, shellShock, stopShellShock } from './builtins/entity.j
 export { testClientTeam, type Gametype, type PlayerDamage, type PlayerKilled } from './gametype.js';
 export { registerGametype, unregisterGametype, type GametypeFactory } from './gametypes/index.js';
 export { hitLocationIndex } from './weapons.js';
+export { fireGrenade } from './missile.js';

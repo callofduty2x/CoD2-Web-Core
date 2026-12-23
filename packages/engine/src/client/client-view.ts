@@ -647,6 +647,10 @@ export class ClientView {
             if (detached !== null) {
                 e.viewed = e.entityNum === detached;
             }
+            if (e.viewed) {
+                // His view weapon fires with the game's timing
+                e.start = null;
+            }
         }
         if (sys.sounds) {
             sys.sounds.detached = detached !== null;
@@ -1431,5 +1435,18 @@ export class ClientView {
             return d.model.boneMatrix(tag, out);
         }
         return null;
+    }
+
+    /**
+     * Not the game's: the yaw (degrees, game space) an entity's drawn model is placed with, null when it is not drawn. A
+     * character's is his angles' (`CG_CalcEntityLerpPositions`: his view's yaw, a gunner's the turret's), which turn
+     * with his view; his `tag_origin` is turned from it to his legs' (`BG_SwingAngles`, the legs hold until the view
+     * is 40 degrees off, then swing after it).
+     */
+    entityYaw(n: number): number | null {
+        const d = this.drawn.get(n);
+        // (a model's world matrix as `entityTag` made it fresh; a character's placement is its body's own matrix)
+        const e = d?.character ? d.character.body.object.matrix.elements : d?.model?.object.matrixWorld.elements;
+        return e ? Math.atan2(e[1], e[0]) * 180 / Math.PI : null;
     }
 }

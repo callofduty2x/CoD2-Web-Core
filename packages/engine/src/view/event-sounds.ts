@@ -301,12 +301,32 @@ export class EventSounds {
      * his "plr" variants and the viewmodel's position.
      */
     events(events: readonly EntityEvent[], game: ClientGame, weapons: WeaponDefs | null, bolts: FxBolts | null, ownNumber: number): void {
+        // Not the game's: the waiting shots whose time came (another client game's go)
+        if (this.waiting.length) {
+            let kept = 0;
+            for (const w of this.waiting) {
+                if (w.game !== game) {
+                    continue;
+                }
+                if (w.event.start! <= game.time) {
+                    this.entityEvent(w.event, game, weapons, bolts, ownNumber);
+                } else {
+                    this.waiting[kept++] = w;
+                }
+            }
+            this.waiting.length = kept;
+        }
         for (const e of events) {
             // CG_CheckEvents: CG_CalcEntityLerpPositions before CG_EntityEvent. An entity of this snapshot's (a script's
             // playSound is a temporary one) is not in `game.entities` before its transition: a sound started without
             // its position would take the world's as its offset, and be twice as far from the map's origin a step later
             if (e.entity && !game.entities.has(e.entity.number)) {
                 setOrientation(this.orientation(e.entity.number), e.origin, e.entity.apos.trBase);
+            }
+            if (e.start !== null && e.start > game.time) {
+                // Not the game's: a body's shot sounds with its firing animation (`EntityEvent.start`)
+                this.waiting.push({ event: e, game });
+                continue;
             }
             this.entityEvent(e, game, weapons, bolts, ownNumber);
         }
@@ -589,6 +609,9 @@ export class EventSounds {
         return name;
     }
 
+    /** Not the game's: the events whose sounds wait for their start (`EntityEvent.start` after the frame's time), in order. */
+    private readonly waiting: { event: EntityEvent; game: ClientGame }[] = [];
+
     /** The weapon tables whose fire sounds are loaded (true) or loading (false): `fireSoundsReady`. */
     private readonly fireSoundsLoaded = new WeakMap<WeaponDefs, boolean>();
 
@@ -717,6 +740,7 @@ export class EventSounds {
     reset(): void {
         this.sound.stopSounds(false, true);
         this.orientations.clear();
+        this.waiting.length = 0;
     }
 }
 

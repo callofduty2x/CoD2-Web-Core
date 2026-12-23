@@ -5,6 +5,7 @@ import { setClientDvars } from '../client/server-commands.js';
 import type { DemoMode } from './demo-mode.js';
 import { SIM_TICK_MS } from './sim.js';
 import type { Engine } from '../engine.js';
+import { mapCache } from '../map-cache.js';
 
 /*
  * Not the game's: the checkpoints of a demo's timeline (determinism plan, phase 5): the state of its simulation at a
@@ -144,11 +145,11 @@ const EXACT_SEEK_MAX_MS = 400;
  */
 export const SCRUB_BEYOND_MS = 50;
 /**
- * Not the game's: the builder's time per chunk (ms, its context switches included): every frame while paused or
- * stopped; while playing every `BUILD_PLAYING_EVERY`th frame (the switches cost about 4 ms a chunk: fewer, longer
- * chunks build more for the same time, 4 ms a frame on average). `DemoCheckpoints.work`.
+ * Not the game's: the builder's time per chunk while paused or stopped (ms, its context switch included), every frame:
+ * a paused view draws little (the frames at about 30 a second; the chain built twice as fast as at 10 ms).
+ * `DemoCheckpoints.work`.
  */
-const BUILD_PAUSED_MS = 10;
+const BUILD_PAUSED_MS = 16;
 /**
  * Not the game's: while paused a chunk's budget grows with its measured context switch (the four saves and restores),
  * so the switch takes at most `1 / BUILD_SWITCH_SHARE` of it, up to `BUILD_PAUSED_MAX_MS`. A heavy live state (many
@@ -157,11 +158,20 @@ const BUILD_PAUSED_MS = 10;
  */
 const BUILD_PAUSED_MAX_MS = 30;
 const BUILD_SWITCH_SHARE = 3;
-const BUILD_PLAYING_MS = 8;
-const BUILD_PLAYING_EVERY = 2;
-/** While playing, a frame that took this long already (ms) builds nothing, but one in `BUILD_FORCE_FRAMES` does. */
-const BUILD_FRAME_MS = 11;
+/**
+ * Not the game's: while playing a chunk takes what is left of the frame (`BUILD_FRAME_SHARE` of the display's frame
+ * period, the shortest of the last `FRAME_PERIODS` frames: the frame drawn within it), at most `BUILD_PLAYING_MAX_MS`,
+ * in a frame where that leaves the context switch (about 4 ms) and at least `BUILD_PLAYING_STEPS_MS` of steps; else
+ * none, but a frame in `BUILD_FORCE_FRAMES` builds anyway (`BUILD_FORCED_MS`: a slow machine builds too, as before).
+ * The switch is the same for a short chunk as for a long one: the former 8 ms every other frame had 1-3 ms of steps.
+ */
+const BUILD_FRAME_SHARE = 0.8;
+const FRAME_PERIODS = 30;
+const BUILD_PLAYING_MAX_MS = 14;
+const BUILD_PLAYING_STEPS_MS = 2;
 const BUILD_FORCE_FRAMES = 6;
+/** The budget of a chunk a frame in `BUILD_FORCE_FRAMES` makes anyway (ms; the switch and a few ms of steps). */
+const BUILD_FORCED_MS = 8;
 /** The estimated cost of a restore (ms; measured 0.5-1.5). */
 const RESTORE_MS = 2;
 /** A cell that could not be saved at a step is tried again this much demo time later (ms). */
@@ -244,6 +254,33 @@ function cellLevel(cell: number, startCell: number): number {
     return level;
 }
 
+/**
+ * Not the game's: the checkpoints made with one loaded map (its world and effects: the steps' effects are its own), so
+ * a demo that goes to another map and back keeps those of the map it comes back to (`DemoCheckpoints.valid`). The
+ * builder's cursors, its end and the cells it gave up are the chain's too.
+ */
+interface Chain {
+    world: unknown;
+    fx: unknown;
+    /** The view weapon's viewmodel cache its states hold (`ViewWeaponModel.generation`; -1: none yet). */
+    viewmodels: number;
+    list: Checkpoint[];
+    /** The builder's state between grid points (`Cursor`): one ahead of the frontier, one behind it (the holes). */
+    cursors: (Cursor | null)[];
+    /** The chain is built to the demo's end (from the last checkpoint or the cursor). */
+    complete: boolean;
+    /** Cells of the dense window that have no step (a gap of the demo) or could not be saved, and the tries of each. */
+    gaps: Set<number>;
+    holeTries: Map<number, number>;
+}
+
+/** Not the game's: before the first map of a demo (no chain yet: `Chain.world`). */
+const NO_WORLD = Symbol('no world');
+
+function newChain(world: unknown, fx: unknown): Chain {
+    return { world, fx, viewmodels: -1, list: [], cursors: [null, null], complete: false, gaps: new Set(), holeTries: new Map() };
+}
+
 /** How a seek got to its time (`DemoMode.lastSeek`). */
 export interface SeekStats {
     /**
@@ -293,6 +330,9 @@ export interface BuildStats {
     demoMs: number;
     /** Frames that built nothing while playing (the frame was long already). */
     skipped: number;
+    /** While playing: the frame's time before the builder (ms), and the display's frame period (`framePeriod`). */
+    frameWork: Cost;
+    framePeriod: number;
     /** Approximate live states swapped for the exact one (`work`), the last one's demo time. */
     swaps: number;
     lastSwap: number | null;
@@ -321,6 +361,20 @@ interface Goal {
 }
 
 /** The steps of the grid after `from` up to `to`. */
+/** A chain's memory: its checkpoints and cursors (bytes). */
+function chainBytes(chain: Chain): number {
+    return (chain.cursors[0]?.buf.bytes ?? 0) + (chain.cursors[1]?.buf.bytes ?? 0) + checkpointBytes(chain.list);
+}
+
+/** The memory of a list of checkpoints (bytes). */
+function checkpointBytes(list: readonly { buf: { bytes: number } }[]): number {
+    let n = 0;
+    for (const c of list) {
+        n += c.buf.bytes;
+    }
+    return n;
+}
+
 function stepsBetween(from: number, to: number): number {
     return Math.max(0, Math.floor(to / SIM_TICK_MS) - Math.floor(from / SIM_TICK_MS));
 }
@@ -345,19 +399,23 @@ function stepsBetween(from: number, to: number): number {
  * - An exact seek (`seek`): the live state when exact and before the target, or the latest checkpoint at or before it,
  *   whichever costs less (a restore and the steps), then the steps to the target, silent. Over `EXACT_SEEK_MAX_MS`
  *   (and more steps than the warm-up's) the caller warms up instead: approximate; the builder makes it exact later.
- * - Dropped: on a change of a `DvarFlags.Simulation` dvar, of the world, the effects or the systems or inputs of the
- *   simulation, when the viewmodels are disposed, when the playback read a parse ring entry a restore did not bring
- *   back (never expected: `DemoPlayback.parseRingMisses`); after a time by the app (`invalidateFrom`, e.g. an edit of
+ * - Per map (`Chain`): the map shown's are used; a map left keeps its own while it is kept loaded (`mapCache`), with
+ *   its viewmodels (`ViewWeaponModel.useWorld`), so a demo that goes to another map and back keeps them.
+ * - Dropped: on a change of a `DvarFlags.Simulation` dvar or of the systems or inputs of the simulation (every map's),
+ *   a map's when it is no longer kept or its viewmodels are disposed, when the playback read a parse ring entry a
+ *   restore did not bring back (never expected: `DemoPlayback.parseRingMisses`); after a time by the app (`invalidateFrom`, e.g. an edit of
  *   an animated Simulation dvar's keys). None at all while a system of the simulation has no state methods
  *   (`Simulation.checkpointable`). The builder then builds again from the start.
  */
 export class DemoCheckpoints {
-    private readonly list: Checkpoint[] = [];
+    /** The checkpoints of the map shown (`Chain`), and those of the maps kept loaded that the demo left. */
+    private chain: Chain = newChain(NO_WORLD, NO_WORLD);
+    private others: Chain[] = [];
     private readonly pool = new StateBufferPool(2);
     private readonly writer = new StateWriter();
     private readonly reader = new StateReader();
-    /** What the checkpoints' states belong to: they are dropped when one of these changes (`valid`). */
-    private holds = { world: null as unknown, fx: null as unknown, systems: -1, inputs: -1, viewmodels: -1, ringMisses: 0 };
+    /** What every chain's states belong to: they are dropped when one of these changes (`valid`); the map's: `Chain`. */
+    private holds = { systems: -1, inputs: -1, ringMisses: 0 };
     /** Dvar changes made by the demo itself (`setClientDvar` of its commands): not changes of the canonical run's. */
     ownChanges = 0;
     /** No checkpoint is saved (a reference run). */
@@ -381,13 +439,6 @@ export class DemoCheckpoints {
      * of the steps' state (the game's message lines and chat expire as they are drawn), which a restore must keep.
      */
     private scratch: StateBuffer | null = null;
-    /** The builder's state between grid points: a chunk that ended inside a cell goes on from it (not a checkpoint). */
-    private readonly cursors: (Cursor | null)[] = [null, null];
-    /** The chain is built to the demo's end (from the last checkpoint or the cursor). */
-    private complete = false;
-    /** Cells of the dense window that have no step (a gap of the demo) or could not be saved, and the tries of each. */
-    private readonly gaps = new Set<number>();
-    private readonly holeTries = new Map<number, number>();
     /**
      * A chunk of the builder runs (`chunk`): the demo's commands set only its Simulation dvars meanwhile (the others no
      * step reads: the live page's stay as they are), counted (the live ones are set again after it).
@@ -396,10 +447,14 @@ export class DemoCheckpoints {
     private chunkDvars = 0;
     /** Frames that built nothing while playing since the last chunk (`work`), and the frames while playing. */
     private skippedFrames = 0;
-    private playingFrames = 0;
+    /** The last frames' periods (ms, `FRAME_PERIODS` of them) and the last frame's start (`work`). */
+    private readonly periods: number[] = [];
+    private lastFrame = -1;
     /** The costs of the chunks' parts (ms): the restore of a state, the save of the cursor (averages for the budget). */
     private restoreEstimate = 1;
     private cursorEstimate = 1;
+    /** The cost of reading the live state back at a chunk's end (ms; an average: less than a checkpoint's restore). */
+    private liveEstimate = 1;
     /** A chunk's whole context switch (ms; an average): the live state saved, the start restored, the cursor saved, the live state back. */
     private switchEstimate = 4;
     /** The cost of a checkpoint's save (ms; an average): a chunk's last step is not one that saves past the budget. */
@@ -407,7 +462,7 @@ export class DemoCheckpoints {
     /** What the builder did. */
     readonly buildStats: BuildStats = {
         paused: cost(), playing: cost(), saveLive: cost(), restoreStart: cost(), saveCursor: cost(), restoreLive: cost(), steps: cost(),
-        demoMs: 0, skipped: 0, swaps: 0, lastSwap: null, goals: { live: 0, hole: 0, frontier: 0 },
+        demoMs: 0, skipped: 0, frameWork: cost(), framePeriod: 0, swaps: 0, lastSwap: null, goals: { live: 0, hole: 0, frontier: 0 },
     };
 
     constructor(private readonly v: Engine, private readonly demo: DemoMode) {
@@ -417,20 +472,26 @@ export class DemoCheckpoints {
 
     /** The checkpoints kept. */
     get count(): number {
-        return this.list.length;
+        return this.chain.list.length;
     }
 
     /** Their memory, spare buffers and the builder's (the live state, the cursor) included (bytes). */
     get bytes(): number {
-        return this.listBytes + this.pool.bytes + (this.scratch?.bytes ?? 0) + (this.cursors[0]?.buf.bytes ?? 0) + (this.cursors[1]?.buf.bytes ?? 0);
-    }
-
-    private get listBytes(): number {
-        let n = 0;
-        for (const c of this.list) {
-            n += c.buf.bytes;
+        let n = this.pool.bytes + (this.scratch?.bytes ?? 0) + chainBytes(this.chain);
+        for (const chain of this.others) {
+            n += chainBytes(chain);
         }
         return n;
+    }
+
+    /** The memory of the map shown's checkpoints (bytes). */
+    private get listBytes(): number {
+        return checkpointBytes(this.chain.list);
+    }
+
+    /** Debug: the chains of the maps kept loaded besides the one shown, and their checkpoints. */
+    get otherChains(): number[] {
+        return this.others.map((c) => c.list.length);
     }
 
     /** The memory they may hold (bytes): `Engine.demoCheckpointMB`. */
@@ -440,32 +501,32 @@ export class DemoCheckpoints {
 
     /** The time of the last checkpoint (-Infinity without). */
     get frontier(): number {
-        return this.list.length ? this.list[this.list.length - 1].time : -Infinity;
+        return this.chain.list.length ? this.chain.list[this.chain.list.length - 1].time : -Infinity;
     }
 
     /** The time of the first checkpoint (Infinity without). */
     get first(): number {
-        return this.list.length ? this.list[0].time : Infinity;
+        return this.chain.list.length ? this.chain.list[0].time : Infinity;
     }
 
     /** How far the chain is built: the frontier, or the builder's cursor past it. */
     get built(): number {
-        return Math.max(this.frontier, this.cursors[0]?.time ?? -Infinity);
+        return Math.max(this.frontier, this.chain.cursors[0]?.time ?? -Infinity);
     }
 
     /** The chain is built to the demo's end. */
     get done(): boolean {
-        return this.complete;
+        return this.chain.complete;
     }
 
     /** Debug: the times of the checkpoints. */
     get times(): number[] {
-        return this.list.map((c) => c.time);
+        return this.chain.list.map((c) => c.time);
     }
 
     /** Debug: the checkpoints' times and levels. */
     get entries(): { time: number; level: number }[] {
-        return this.list.map((c) => ({ time: c.time, level: c.level }));
+        return this.chain.list.map((c) => ({ time: c.time, level: c.level }));
     }
 
     /** The app's ranges kept dense (`focus`). */
@@ -476,6 +537,11 @@ export class DemoCheckpoints {
     /** Not the game's: a chunk of the builder runs (the demo's commands set only its Simulation dvars). */
     get chunking(): boolean {
         return this.inChunk;
+    }
+
+    /** The display's frame period (ms): the shortest of the last frames' (a frame that took longer missed its turn). */
+    private get framePeriod(): number {
+        return this.periods.length ? Math.min(50, Math.max(4, Math.min(...this.periods))) : 1000 / 60;
     }
 
     /** Checkpoints can be saved: every system of the simulation writes and reads its state, or is stateless. */
@@ -490,17 +556,30 @@ export class DemoCheckpoints {
     private valid(): boolean {
         const v = this.v, h = this.holds;
         // A delta that read a parse ring entry a restore did not bring back (never expected: plan P7) drops them too
-        const systems = this.demo.sim.systemCount, inputs = this.demo.sim.inputCount, viewmodels = v.weaponModel.disposals;
+        const systems = this.demo.sim.systemCount, inputs = this.demo.sim.inputCount;
         const ringMisses = this.demo.playback.parseRingMisses;
-        if (h.world !== v.world || h.fx !== v.fx || h.systems !== systems || h.inputs !== inputs || h.viewmodels !== viewmodels
-            || h.ringMisses !== ringMisses) {
-            if (this.list.length || this.cursors[0] || this.cursors[1]) {
+        if (h.systems !== systems || h.inputs !== inputs || h.ringMisses !== ringMisses) {
+            if (this.bytesHeld()) {
                 this.clear();
             }
-            this.holds = { world: v.world, fx: v.fx, systems, inputs, viewmodels, ringMisses };
+            this.holds = { systems, inputs, ringMisses };
+        }
+        if (this.chain.world !== v.world || this.chain.fx !== v.fx) {
+            this.switchChain();
+        }
+        // The viewmodels its states hold (refs): the map's cache (a kept map's stays with it and comes back), else dropped
+        v.weaponModel.keepsWorld ??= (world) => mapCache(v).kept.some((m) => m.world === world);
+        v.weaponModel.useWorld(v.world);
+        const viewmodels = v.weaponModel.generation;
+        if (this.chain.viewmodels !== viewmodels) {
+            if (this.chain.viewmodels >= 0) {
+                this.dropChain(this.chain);
+                this.demo.exact = false;
+            }
+            this.chain.viewmodels = viewmodels;
         }
         if (!this.enabled) {
-            if (this.list.length) {
+            if (this.chain.list.length) {
                 this.clear();
             }
             return false;
@@ -508,12 +587,64 @@ export class DemoCheckpoints {
         return true;
     }
 
+    /** Whether any chain holds a checkpoint or a cursor. */
+    private bytesHeld(): boolean {
+        return [this.chain, ...this.others].some((c) => c.list.length || c.cursors[0] || c.cursors[1]);
+    }
+
+    /**
+     * The map shown changed (its world or effects): its own chain (kept from an earlier visit, else a new one). The one
+     * left is kept while its map is kept loaded (`mapCache`); a chain whose map is no longer kept is dropped. The live
+     * state ran with the other map's effects: not exact for this chain (the builder makes it so).
+     */
+    private switchChain(): void {
+        const v = this.v, left = this.chain;
+        const kept = mapCache(v).kept;
+        const keptChain = (c: Chain): boolean => kept.some((k) => k.world === c.world && k.effects === c.fx);
+        const all = left.world === NO_WORLD ? this.others : [left, ...this.others];
+        const next = all.find((c) => c.world === v.world && c.fx === v.fx) ?? newChain(v.world, v.fx);
+        this.others = [];
+        for (const c of all) {
+            if (c === next) {
+                continue;
+            }
+            if (keptChain(c)) {
+                this.others.push(c);
+            } else {
+                this.dropChain(c);
+            }
+        }
+        this.chain = next;
+        if (left.world !== NO_WORLD) {
+            this.demo.exact = false;
+        }
+        this.retryAt = -Infinity;
+    }
+
+    /** Gives a chain's buffers back (it is empty after). */
+    private dropChain(chain: Chain): void {
+        for (const c of chain.list) {
+            this.pool.give(c.buf);
+        }
+        chain.list.length = 0;
+        for (let i = 0; i < chain.cursors.length; i++) {
+            const c = chain.cursors[i];
+            if (c) {
+                this.pool.give(c.buf);
+                chain.cursors[i] = null;
+            }
+        }
+        chain.complete = false;
+        chain.gaps.clear();
+        chain.holeTries.clear();
+    }
+
     /** The index of the last checkpoint at or before a time (-1: none). */
     private indexAt(time: number): number {
-        let lo = 0, hi = this.list.length;
+        let lo = 0, hi = this.chain.list.length;
         while (lo < hi) {
             const mid = (lo + hi) >> 1;
-            if (this.list[mid].time <= time) {
+            if (this.chain.list[mid].time <= time) {
                 lo = mid + 1;
             } else {
                 hi = mid;
@@ -524,7 +655,7 @@ export class DemoCheckpoints {
 
     /** The latest checkpoint at or before a time. */
     private best(time: number): Checkpoint | null {
-        return this.list[this.indexAt(time)] ?? null;
+        return this.chain.list[this.indexAt(time)] ?? null;
     }
 
     /** Whether a cell of the grid has its checkpoint. */
@@ -571,9 +702,9 @@ export class DemoCheckpoints {
     /** The checkpoint dropped first over the budget (not the frontier); -1: none. */
     private victim(): number {
         let victim = -1;
-        for (let i = 0; i < this.list.length - 1; i++) {
-            const c = this.list[i];
-            if (victim < 0 || this.dropsBefore(c.time, c.level, this.list[victim].time, this.list[victim].level)) {
+        for (let i = 0; i < this.chain.list.length - 1; i++) {
+            const c = this.chain.list[i];
+            if (victim < 0 || this.dropsBefore(c.time, c.level, this.chain.list[victim].time, this.chain.list[victim].level)) {
                 victim = i;
             }
         }
@@ -581,7 +712,7 @@ export class DemoCheckpoints {
     }
 
     private drop(i: number): void {
-        const [c] = this.list.splice(i, 1);
+        const [c] = this.chain.list.splice(i, 1);
         this.pool.give(c.buf);
     }
 
@@ -591,14 +722,40 @@ export class DemoCheckpoints {
      * budget the spare buffers go, then the checkpoints by `dropsBefore`. The frontier stays (the builder goes on from it).
      */
     private retain(thin = true): void {
-        for (let i = this.list.length - 2; thin && i >= 0; i--) {
-            const c = this.list[i];
+        for (let i = this.chain.list.length - 2; thin && i >= 0; i--) {
+            const c = this.chain.list[i];
             if (c.level === 0 && this.zone(c.time) === 0) {
                 this.drop(i);
             }
         }
         const budget = this.budget;
         if (this.bytes > budget) {
+            this.pool.trim(0);
+        }
+        // The maps not shown first: of the one with the most, its lowest level, latest (its coarse grid stays longest)
+        while (this.bytes > budget) {
+            // (the largest: one pass)
+            let chain: Chain | undefined;
+            let most = 0;
+            for (const c of this.others) {
+                const b = c.list.length ? chainBytes(c) : 0;
+                if (b > most) {
+                    chain = c;
+                    most = b;
+                }
+            }
+            if (!chain) {
+                break;
+            }
+            let i = 0;
+            for (let j = 1; j < chain.list.length; j++) {
+                if (chain.list[j].level <= chain.list[i].level) {
+                    i = j;
+                }
+            }
+            const [c] = chain.list.splice(i, 1);
+            this.pool.give(c.buf);
+            chain.complete = false;
             this.pool.trim(0);
         }
         while (this.bytes > budget) {
@@ -659,7 +816,7 @@ export class DemoCheckpoints {
         }
         // Kept: the memory it uses, not the room of the pool's buffer (sized by a busier moment)
         buf.fit();
-        this.list.splice(this.indexAt(time) + 1, 0, { time, level, buf });
+        this.chain.list.splice(this.indexAt(time) + 1, 0, { time, level, buf });
         this.saveEstimate += (performance.now() - started - this.saveEstimate) * 0.2;
         this.retain(false);
         return true;
@@ -718,7 +875,7 @@ export class DemoCheckpoints {
             return false;
         }
         this.playhead = target;
-        if (!this.list.length && !demo.exact) {
+        if (!this.chain.list.length && !demo.exact) {
             this.start();
         }
         const liveSteps = demo.exact && sim.time <= target ? stepsBetween(sim.time, target) : Infinity;
@@ -802,8 +959,8 @@ export class DemoCheckpoints {
             this.focusOwners.delete(owner);
         }
         this.focusRanges = [...this.focusOwners.values()].flat();
-        this.gaps.clear();
-        this.holeTries.clear();
+        this.chain.gaps.clear();
+        this.chain.holeTries.clear();
     }
 
     /**
@@ -811,47 +968,44 @@ export class DemoCheckpoints {
      * longer exact when it is after it (the builder makes it exact again).
      */
     invalidateFrom(time: number): void {
-        for (const c of this.list.splice(this.indexAt(time) + 1)) {
-            this.pool.give(c.buf);
-        }
-        for (let i = 0; i < this.cursors.length; i++) {
-            const c = this.cursors[i];
-            if (c && c.time > time) {
+        for (const chain of [this.chain, ...this.others]) {
+            const after = chain.list.findIndex((c) => c.time > time);
+            for (const c of after < 0 ? [] : chain.list.splice(after)) {
                 this.pool.give(c.buf);
-                this.cursors[i] = null;
             }
+            for (let i = 0; i < chain.cursors.length; i++) {
+                const c = chain.cursors[i];
+                if (c && c.time > time) {
+                    this.pool.give(c.buf);
+                    chain.cursors[i] = null;
+                }
+            }
+            chain.complete = false;
+            chain.gaps.clear();
+            chain.holeTries.clear();
         }
-        this.complete = false;
-        this.gaps.clear();
-        this.holeTries.clear();
         if (this.demo.sim.time > time) {
             this.demo.exact = false;
         }
     }
 
-    /** Drops every checkpoint; the live state is not exact (the builder, a seek or a break at the demo's start make it so again). */
+    /**
+     * Drops every checkpoint (of every map's chain); the live state is not exact (the builder, a seek or a break at the
+     * demo's start make it so again).
+     */
     clear(): void {
-        for (const c of this.list) {
-            this.pool.give(c.buf);
+        this.dropChain(this.chain);
+        for (const c of this.others) {
+            this.dropChain(c);
         }
-        this.list.length = 0;
-        for (let i = 0; i < this.cursors.length; i++) {
-            const c = this.cursors[i];
-            if (c) {
-                this.pool.give(c.buf);
-                this.cursors[i] = null;
-            }
-        }
-        this.complete = false;
-        this.gaps.clear();
-        this.holeTries.clear();
+        this.others = [];
         this.demo.exact = false;
     }
 
     /** Debug: drops every checkpoint below a level (the frontier stays): seeks replay from the coarser ones left. */
     thin(level: number): void {
-        for (let i = this.list.length - 2; i >= 0; i--) {
-            if (this.list[i].level < level) {
+        for (let i = this.chain.list.length - 2; i >= 0; i--) {
+            if (this.chain.list[i].level < level) {
                 this.drop(i);
             }
         }
@@ -897,24 +1051,26 @@ export class DemoCheckpoints {
             for (let cell = Math.max(start, Math.floor(a / CHECKPOINT_GRID_MS)); cell <= to; cell++) {
                 const level = cellLevel(cell, start);
                 if ((best === null || this.dropsBefore(best * CHECKPOINT_GRID_MS, bestLevel, cell * CHECKPOINT_GRID_MS, level))
-                    && !this.gaps.has(cell) && !this.hasCell(cell)) {
+                    && !this.chain.gaps.has(cell) && !this.hasCell(cell)) {
                     best = cell;
                     bestLevel = level;
                 }
             }
         };
-        look(this.playhead - CHECKPOINT_DENSE_MS, this.playhead + CHECKPOINT_DENSE_MS);
+        // Playing: only the window behind the playhead (playing saves the cells ahead itself as it gets to them; building
+        // them, each from the coarse grid's checkpoint before it, took all the builder's time from the frontier)
+        look(this.playhead - CHECKPOINT_DENSE_MS, this.playhead + (this.demo.stopped ? CHECKPOINT_DENSE_MS : 0));
         for (const [a, b] of this.focusRanges) {
             look(a, b);
         }
-        if (best === null || !this.list.length) {
+        if (best === null || !this.chain.list.length) {
             return best;
         }
         // Over the budget with it: only when it would be kept over the one dropped for it
-        const average = this.listBytes / this.list.length;
+        const average = this.listBytes / this.chain.list.length;
         if (this.bytes + average > this.budget) {
             const i = this.victim();
-            if (i < 0 || !this.dropsBefore(this.list[i].time, this.list[i].level, best * CHECKPOINT_GRID_MS, bestLevel)) {
+            if (i < 0 || !this.dropsBefore(this.chain.list[i].time, this.chain.list[i].level, best * CHECKPOINT_GRID_MS, bestLevel)) {
                 return null;
             }
         }
@@ -934,7 +1090,7 @@ export class DemoCheckpoints {
             return { kind: 'hole', from: cell * CHECKPOINT_GRID_MS - 1, to: (cell + 1) * CHECKPOINT_GRID_MS - 1, cell };
         }
         // 3. The frontier, to the demo's end
-        if (!this.complete && this.built < end) {
+        if (!this.chain.complete && this.built < end) {
             return { kind: 'frontier', from: end, to: end, cell: -1 };
         }
         return null;
@@ -943,8 +1099,9 @@ export class DemoCheckpoints {
     /**
      * Not the game's: the background builder (plan 5.3), at the end of a frame drawn (`FrameLoop.frame`, not a render's
      * fixed frames; `frameStart` its start, `performance.now()` time): a chunk of `goal` within `BUILD_PAUSED_MS` while
-     * paused or stopped (more with a long context switch, `BUILD_PAUSED_MAX_MS`), `BUILD_PLAYING_MS` while playing (none
-     * in a frame that was long already, but one in `BUILD_FORCE_FRAMES`; a live scrub's frames as playing). Nothing while
+     * paused or stopped (more with a long context switch, `BUILD_PAUSED_MAX_MS`), while playing what is left of the
+     * frame (`BUILD_FRAME_SHARE`: none in a frame that was long already, but one in `BUILD_FORCE_FRAMES`; a live scrub's
+     * frames as playing). Nothing while
      * the front end is not ready, an effect of the live state loads, or a seek waits (`pendingWarmUp`).
      */
     work(frameStart: number): void {
@@ -952,6 +1109,15 @@ export class DemoCheckpoints {
         if (this.suspended || v.demo !== demo) {
             return;
         }
+        // The frame periods while playing (a paused frame is as long as its chunk makes it)
+        const playingNow = !demo.stopped || demo.scrubbing;
+        if (playingNow && this.lastFrame >= 0 && frameStart > this.lastFrame) {
+            this.periods.push(frameStart - this.lastFrame);
+            if (this.periods.length > FRAME_PERIODS) {
+                this.periods.shift();
+            }
+        }
+        this.lastFrame = playingNow ? frameStart : -1;
         this.playhead = demo.time;
         if (!this.valid()) {
             return;
@@ -966,17 +1132,25 @@ export class DemoCheckpoints {
         }
         // A live scrub (the time stands) builds as playing does: around the frame's seek, not on top of a long frame
         const playing = !demo.stopped || demo.scrubbing;
-        if (playing && ++this.playingFrames % BUILD_PLAYING_EVERY !== 0) {
-            return;
-        }
-        if (playing && performance.now() - frameStart > BUILD_FRAME_MS && ++this.skippedFrames < BUILD_FORCE_FRAMES) {
-            this.buildStats.skipped++;
-            return;
+        let budget = Math.min(BUILD_PAUSED_MAX_MS, Math.max(BUILD_PAUSED_MS, this.switchEstimate * BUILD_SWITCH_SHARE));
+        if (playing) {
+            const least = this.switchEstimate + BUILD_PLAYING_STEPS_MS;
+            const elapsed = performance.now() - frameStart;
+            count(this.buildStats.frameWork, elapsed);
+            this.buildStats.framePeriod = this.framePeriod;
+            const left = this.framePeriod * BUILD_FRAME_SHARE - elapsed;
+            if (left >= least) {
+                budget = Math.min(BUILD_PLAYING_MAX_MS, left);
+            } else if (++this.skippedFrames >= BUILD_FORCE_FRAMES) {
+                budget = Math.max(least, BUILD_FORCED_MS);
+            } else {
+                this.buildStats.skipped++;
+                return;
+            }
         }
         this.skippedFrames = 0;
         this.buildStats.goals[goal.kind]++;
-        const paused = Math.min(BUILD_PAUSED_MAX_MS, Math.max(BUILD_PAUSED_MS, this.switchEstimate * BUILD_SWITCH_SHARE));
-        this.chunk(goal, playing ? BUILD_PLAYING_MS : paused, playing);
+        this.chunk(goal, budget, playing);
     }
 
     /**
@@ -1017,7 +1191,7 @@ export class DemoCheckpoints {
         try {
             const best = this.best(goal.from);
             let start: Checkpoint | Cursor | null = best;
-            for (const c of this.cursors) {
+            for (const c of this.chain.cursors) {
                 if (c && c.time <= goal.from && (!start || c.time > start.time)) {
                     start = c;
                 }
@@ -1034,7 +1208,7 @@ export class DemoCheckpoints {
             this.restoreEstimate += (t2 - t1 - this.restoreEstimate) * 0.2;
             // The effects of the start's configstrings (preloaded) and the rest of the front end
             ok &&= canWarmUp(v, demo);
-            const stopAt = t0 + budget - this.restoreEstimate - this.cursorEstimate;
+            const stopAt = t0 + budget - this.liveEstimate - this.cursorEstimate;
             demo.warming = true;
             while (ok && sim.nextStep <= goal.to) {
                 sim.simulateTo(sim.nextStep);
@@ -1063,14 +1237,14 @@ export class DemoCheckpoints {
         }
         if (ok && goal.kind === 'hole' && sim.time >= goal.cell * CHECKPOINT_GRID_MS && !this.hasCell(goal.cell)) {
             // A cell without a step (a gap of the demo), or one that could not be saved
-            const tries = (this.holeTries.get(goal.cell) ?? 0) + 1;
-            this.holeTries.set(goal.cell, tries);
+            const tries = (this.chain.holeTries.get(goal.cell) ?? 0) + 1;
+            this.chain.holeTries.set(goal.cell, tries);
             if (sim.time >= (goal.cell + 1) * CHECKPOINT_GRID_MS || tries >= HOLE_TRIES) {
-                this.gaps.add(goal.cell);
+                this.chain.gaps.add(goal.cell);
             }
         }
         if (ok && sim.nextStep > demo.playback.info.endTime && this.saveFailures === failures) {
-            this.complete = true;
+            this.chain.complete = true;
         }
         const drawn = (): void => {
             hud.scoreFadeTime = scoreFade;
@@ -1096,7 +1270,7 @@ export class DemoCheckpoints {
             return;
         }
         // The chain's state inside a cell: the cursor the next chunk goes on from
-        const slot = goal.kind === 'hole' ? 1 : 0, cursor = this.cursors[slot];
+        const slot = goal.kind === 'hole' ? 1 : 0, cursor = this.chain.cursors[slot];
         if (ok && steps && !(this.best(sim.time)?.time === sim.time)) {
             const buf = this.pool.take();
             this.writer.begin(buf);
@@ -1105,7 +1279,7 @@ export class DemoCheckpoints {
                 if (cursor) {
                     this.pool.give(cursor.buf);
                 }
-                this.cursors[slot] = { time: sim.time, buf };
+                this.chain.cursors[slot] = { time: sim.time, buf };
             } catch {
                 // An effect waits for its file: this chunk's steps are run again (it will be loaded)
                 this.pool.give(buf);
@@ -1118,7 +1292,7 @@ export class DemoCheckpoints {
         } else if (ok && cursor && cursor.time <= sim.time && this.best(sim.time)?.time === sim.time) {
             // Ended on a checkpoint: the cursor of before is behind it
             this.pool.give(cursor.buf);
-            this.cursors[slot] = null;
+            this.chain.cursors[slot] = null;
         }
         // The live state back
         const t4 = performance.now();
@@ -1148,6 +1322,7 @@ export class DemoCheckpoints {
             demo.jump(shown, false);
         }
         count(stats.restoreLive, performance.now() - t4);
+        this.liveEstimate += (performance.now() - t4 - this.liveEstimate) * 0.2;
         // The context switch: the chunk but its steps (the next paused budget grows with it)
         this.switchEstimate += (performance.now() - t0 - (t3 - t2) - this.switchEstimate) * 0.2;
         // The cursor's buffer within the budget too

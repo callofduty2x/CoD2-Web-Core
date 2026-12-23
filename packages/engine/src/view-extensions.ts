@@ -41,6 +41,11 @@ export interface FrameLook {
      * sun drawn follow it; null or none: the dvar's.
      */
     sunDirection?: readonly [number, number] | null;
+    /**
+     * The near clip (game units) in place of r_znear's, past its range (0.001 .. 16): e.g. a free camera cutting away what
+     * is close to it (a wall it looks through); null or none: the dvar's.
+     */
+    near?: number | null;
 }
 
 /**
@@ -59,6 +64,11 @@ export interface HudPolicy {
      * server's cg_drawHud hides them in the game). The key hints of `CG_DrawSpectatorMessage` are cg_descriptiveText's.
      */
     spectatorTexts: boolean;
+    /**
+     * Not the game's: the center print of the obituaries ("You killed ...", "You were killed by ...":
+     * `CG_PriorityCenterPrint`), which reads no dvar to hide it (`cg_centertime` only shortens it to its 2 seconds).
+     */
+    centerPrint: boolean;
     /** Not the game's: owner draws of the HUD menus that are not drawn (`HudState.hiddenOwnerDraws`; null: none). */
     hiddenOwnerDraws: ReadonlySet<number> | null;
     /**
@@ -84,6 +94,12 @@ export interface HudPolicy {
      * (placed for the view's camera) would not fit; null: every extension's.
      */
     hud2DOnly: string | null;
+    /**
+     * Not the game's: the game's own 2D (`CG_Draw2D`: the crosshair, the HUD, its elements, the messages, the chat, the
+     * scoreboard ...); off, only the extensions' 2D under the HUD (`hud2DOnly`'s, else all of theirs), e.g. a map seen
+     * from above by a spectator fixed over it. The menus and the console stay.
+     */
+    game2D: boolean;
 }
 
 /**
@@ -327,8 +343,8 @@ type Hook = (a?: unknown, b?: unknown) => unknown;
 export class ViewExtensions {
     private list: ViewExtension[] = [];
     private readonly policy: HudPolicy = {
-        serverHudInFreeCamera: false, scopeOverlay: true, spectatorTexts: true, hiddenOwnerDraws: null, hudMenus: null, hudElemMasks: null,
-        ownKillFeed: false, hud2DOnly: null,
+        serverHudInFreeCamera: false, scopeOverlay: true, spectatorTexts: true, centerPrint: true, hiddenOwnerDraws: null, hudMenus: null, hudElemMasks: null,
+        ownKillFeed: false, hud2DOnly: null, game2D: true,
     };
 
     /** The 2D of the frame: the extensions' `HudPolicy` (the first one's of each part) over the defaults (the same object). */
@@ -337,11 +353,13 @@ export class ViewExtensions {
         hud.serverHudInFreeCamera = false;
         hud.scopeOverlay = true;
         hud.spectatorTexts = true;
+        hud.centerPrint = true;
         hud.hiddenOwnerDraws = null;
         hud.hudMenus = null;
         hud.hudElemMasks = null;
         hud.ownKillFeed = false;
         hud.hud2DOnly = null;
+        hud.game2D = true;
         const list = this.list;
         for (let i = list.length - 1; i >= 0; i--) {
             const p = list[i].hud?.();
@@ -349,11 +367,13 @@ export class ViewExtensions {
                 hud.serverHudInFreeCamera = p.serverHudInFreeCamera ?? hud.serverHudInFreeCamera;
                 hud.scopeOverlay = p.scopeOverlay ?? hud.scopeOverlay;
                 hud.spectatorTexts = p.spectatorTexts ?? hud.spectatorTexts;
+                hud.centerPrint = p.centerPrint ?? hud.centerPrint;
                 hud.hiddenOwnerDraws = p.hiddenOwnerDraws !== undefined ? p.hiddenOwnerDraws : hud.hiddenOwnerDraws;
                 hud.hudMenus = p.hudMenus !== undefined ? p.hudMenus : hud.hudMenus;
                 hud.hudElemMasks = p.hudElemMasks !== undefined ? p.hudElemMasks : hud.hudElemMasks;
                 hud.ownKillFeed = p.ownKillFeed ?? hud.ownKillFeed;
                 hud.hud2DOnly = p.hud2DOnly !== undefined ? p.hud2DOnly : hud.hud2DOnly;
+                hud.game2D = p.game2D ?? hud.game2D;
             }
         }
         return hud;

@@ -26,6 +26,14 @@ function handsModel(viewModelName: string): string {
     return viewModelName.replace(/^xmodel\//i, '');
 }
 
+/** Not the game's: the viewmodels of a world (`ViewWeaponModel.useWorld`). */
+interface ViewmodelCache {
+    cache: Map<string, Promise<Viewmodel | null>>;
+    ready: Map<string, Viewmodel | null>;
+    byKey: { key: string; vm: Viewmodel }[];
+    generation: number;
+}
+
 /** `ViewWeaponModel.writeState` of no step placement. */
 const noPlacement = [0, 0, 0];
 /** Scratch of `ViewWeaponModel.readState`: the saved step placement. */
@@ -55,20 +63,28 @@ export class ViewWeaponModel {
     /** The weapon file and hands shown. */
     private shown = '';
     /** The viewmodels of the player state's weapons by weapon file and hands, of the world they were made for. */
-    private readonly cache = new Map<string, Promise<Viewmodel | null>>();
+    private cache = new Map<string, Promise<Viewmodel | null>>();
     /** The cached viewmodels loaded by now (a weapon switched to shows at once, also within a seek's warm-up). */
-    private readonly ready = new Map<string, Viewmodel | null>();
+    private ready = new Map<string, Viewmodel | null>();
     private readonly loaded = new Set<Viewmodel>();
     /** Not the game's: the loaded viewmodels of the cache by key, in the order of their keys (`writeState`). */
-    private readonly byKey: { key: string; vm: Viewmodel }[] = [];
+    private byKey: { key: string; vm: Viewmodel }[] = [];
+    /**
+     * Not the game's: the caches of the worlds left that are kept loaded (`keepsWorld`: a map kept, `KeptMap`), back
+     * when their world shows again; a demo's checkpoints of that map hold their viewmodels (`generation`).
+     */
+    private readonly stashed = new Map<World, ViewmodelCache>();
+    /** Not the game's: whether a world left is kept loaded (its cache is kept with it); none: every cache is disposed. */
+    keepsWorld: ((world: World) => boolean) | null = null;
+    /**
+     * Not the game's: the cache in use (a new number for each cache made, the same when a kept one comes back): a
+     * demo's checkpoints hold its viewmodels, so they are good only while it is the same (`DemoCheckpoints`).
+     */
+    generation = 0;
+    private generations = 0;
     /** The weapon index of each loaded viewmodel (`cg_weapons[]`), for its clip. */
     private readonly weaponIndexes = new Map<Viewmodel, number>();
     private cacheWorld: World | null = null;
-    /**
-     * Not the game's: how many times the cache was disposed (another world): a demo's checkpoints hold the viewmodels
-     * loaded when they were saved, so they are dropped after this changes.
-     */
-    disposals = 0;
     /**
      * The gun's placement of a demo's step (`CG_AddViewWeapon` of the step, `setStepPlacement`): the tags of its steps
      * (the muzzle flash and the shell on the view weapon) are where the step put the gun, posed as its anim tree is at
@@ -108,10 +124,7 @@ export class ViewWeaponModel {
         const def = index && defs ? defs.get(index) : null;
         const weaponFile = def ? `weapons/mp/${def.name}` : '';
         const hands = handsModel(viewModelName) || this.hands;
-        if (world !== this.cacheWorld) {
-            this.disposeCache();
-            this.cacheWorld = world;
-        }
+        this.useWorld(world);
         if (weaponFile + hands !== this.shown) {
             this.shown = weaponFile + hands;
             this.hands = hands;
@@ -155,10 +168,7 @@ export class ViewWeaponModel {
         if (!assets || !world || !defs) {
             return true;
         }
-        if (world !== this.cacheWorld) {
-            this.disposeCache();
-            this.cacheWorld = world;
-        }
+        this.useWorld(world);
         let ready = true;
         this.eachViewmodel(defs, holds, (weapon, file, hands) => {
             this.entry(assets, world, weapon, file, hands);
@@ -204,7 +214,9 @@ export class ViewWeaponModel {
     /** The viewmodel of a weapon file with hands, loaded once. */
     private entry(assets: AssetManager, world: World, weapon: number, weaponFile: string, hands: string): Promise<Viewmodel | null> {
         const key = weaponFile + hands;
-        let entry = this.cache.get(key);
+        // (the cache of its world: another may be in use by the time it is loaded, `useWorld`)
+        const { cache, ready, byKey } = this;
+        let entry = cache.get(key);
         if (!entry) {
             entry = Viewmodel.create(assets, world.modelMaterials, weaponFile, hands).then(async (vm) => {
                 if (vm) {
@@ -212,19 +224,19 @@ export class ViewWeaponModel {
                     this.loaded.add(vm);
                     this.weaponIndexes.set(vm, weapon);
                 }
-                if (this.cache.get(key) === entry) {
-                    this.ready.set(key, vm);
+                if (cache.get(key) === entry) {
+                    ready.set(key, vm);
                     if (vm) {
-                        let i = this.byKey.length;
-                        while (i > 0 && this.byKey[i - 1].key > key) {
+                        let i = byKey.length;
+                        while (i > 0 && byKey[i - 1].key > key) {
                             i--;
                         }
-                        this.byKey.splice(i, 0, { key, vm });
+                        byKey.splice(i, 0, { key, vm });
                     }
                 }
                 return vm;
             });
-            this.cache.set(key, entry);
+            cache.set(key, entry);
         }
         return entry;
     }
@@ -257,10 +269,43 @@ export class ViewWeaponModel {
         }
     }
 
-    private disposeCache(): void {
-        this.disposals++;
+    /**
+     * The viewmodels of a world (they are made with its materials): another world's cache is set aside while that world
+     * is kept loaded (`keepsWorld`), else disposed; the cache of a world kept comes back (its `generation` too), else a
+     * new one starts. The caches of the worlds no longer kept are disposed.
+     */
+    useWorld(world: World | null): void {
+        if (world === this.cacheWorld) {
+            return;
+        }
         this.show(null);
-        for (const entry of this.cache.values()) {
+        this.shown = '';
+        this.registered.defs = null;
+        const left = this.cacheWorld, current: ViewmodelCache = { cache: this.cache, ready: this.ready, byKey: this.byKey, generation: this.generation };
+        if (left && this.keepsWorld?.(left)) {
+            this.stashed.set(left, current);
+        } else {
+            this.disposeViewmodels(current);
+        }
+        for (const [w, c] of this.stashed) {
+            if (w !== world && w !== left && !this.keepsWorld?.(w)) {
+                this.stashed.delete(w);
+                this.disposeViewmodels(c);
+            }
+        }
+        const back = world ? this.stashed.get(world) : undefined;
+        if (back && world) {
+            this.stashed.delete(world);
+        }
+        this.cache = back?.cache ?? new Map();
+        this.ready = back?.ready ?? new Map();
+        this.byKey = back?.byKey ?? [];
+        this.generation = back?.generation ?? ++this.generations;
+        this.cacheWorld = world;
+    }
+
+    private disposeViewmodels(c: ViewmodelCache): void {
+        for (const entry of c.cache.values()) {
             void entry.then((vm) => {
                 if (vm) {
                     this.loaded.delete(vm);
@@ -269,11 +314,9 @@ export class ViewWeaponModel {
                 }
             });
         }
-        this.cache.clear();
-        this.ready.clear();
-        this.byKey.length = 0;
-        this.shown = '';
-        this.registered.defs = null;
+        c.cache.clear();
+        c.ready.clear();
+        c.byKey.length = 0;
     }
 
     /**

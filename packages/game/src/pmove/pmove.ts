@@ -1304,13 +1304,17 @@ export class Pmove {
         return scale;
     }
 
-    /** `PM_DamageScale_Walk`: slower while the damage timer runs. */
+    /**
+     * `PM_DamageScale_Walk` (inlined in `PM_WalkMove`): 1 - timer x (player_dmgtimer_minScale / player_dmgtimer_maxTime),
+     * so the default minScale 0 (the stock game's, zPAM's) never slows a player who is hit; a minScale slows him by up
+     * to that much at a full timer.
+     */
     private damageScale(ps: PlayerState): number {
         if (!ps.damageTimer) {
             return 1;
         }
         const maxTime = this.dvars.dmgTimerMaxTime.number;
-        return maxTime !== 0 ? ps.damageTimer * -(1 - this.dvars.dmgTimerMinScale.number) / maxTime + 1 : 1;
+        return maxTime !== 0 ? 1 - ps.damageTimer * (this.dvars.dmgTimerMinScale.number / maxTime) : 1;
     }
 
     /** `PM_WalkMove`. */
